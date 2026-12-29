@@ -9,15 +9,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/KilloconQ/dibs/internal/claim"
 )
 
 const (
-	label = "dibs"
-	open  = "<!-- dibs "
-	end   = " -->"
-	repo  = "repos/{owner}/{repo}"
+	label  = "dibs"
+	marker = "<!-- dibs "
+	end    = " -->"
+	repo   = "repos/{owner}/{repo}"
 )
 
 // Store implements app.Store for the repository of the working directory.
@@ -68,24 +69,38 @@ func list[T any](s Store, endpoint string) ([]T, error) {
 	return slices.Concat(pages...), nil
 }
 
-// List reads the claims on every open issue that carries the dibs label.
+// List reads the claims on open issues. It goes through the repository's recent
+// comments because filtering issues by label lags behind new writes.
 func (s Store) List() ([]claim.Claim, error) {
-	issues, err := list[struct {
-		Number int `json:"number"`
-	}](s, repo+"/issues?state=open&labels="+label+"&per_page=100")
+	// An active claim was written or renewed within claim.TTL; the extra day
+	// keeps recently expired ones visible to their holder.
+	since := time.Now().Add(-claim.TTL - 24*time.Hour).UTC().Format(time.RFC3339)
+	comments, err := list[comment](s, repo+"/issues/comments?per_page=100&since="+since)
 	if err != nil {
 		return nil, err
 	}
+	open := map[int]bool{}
 	var out []claim.Claim
-	for _, i := range issues {
-		comments, err := list[comment](s, fmt.Sprintf("%s/issues/%d/comments?per_page=100", repo, i.Number))
+	for _, c := range comments {
+		n, err := strconv.Atoi(c.IssueURL[strings.LastIndex(c.IssueURL, "/")+1:])
 		if err != nil {
-			return nil, err
+			continue
 		}
-		for _, c := range comments {
-			if cl, ok := parse(c, i.Number); ok {
-				out = append(out, cl)
+		cl, ok := parse(c, n)
+		if !ok {
+			continue
+		}
+		isOpen, seen := open[n]
+		if !seen {
+			state, err := s.Run(fmt.Sprintf("%s/issues/%d", repo, n), "--jq", ".state")
+			if err != nil {
+				return nil, err
 			}
+			isOpen = strings.TrimSpace(string(state)) == "open"
+			open[n] = isOpen
+		}
+		if isOpen {
+			out = append(out, cl)
 		}
 	}
 	return out, nil
@@ -98,7 +113,7 @@ func parse(c comment, issue int) (claim.Claim, bool) {
 	if !slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, c.Association) {
 		return cl, false
 	}
-	_, rest, ok := strings.Cut(c.Body, open)
+	_, rest, ok := strings.Cut(c.Body, marker)
 	if !ok {
 		return cl, false
 	}
@@ -116,11 +131,11 @@ func body(c claim.Claim) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s%s%s\nClaimed by `%s` until %s: `%s`", open, data, end,
+	return fmt.Sprintf("%s%s%s\nClaimed by `%s` until %s: `%s`", marker, data, end,
 		c.Holder, c.Expires.Format("15:04 MST, Jan 2"), strings.Join(c.Paths, "`, `")), nil
 }
 
-// Add labels the issue first, so that every claim comment is already listable.
+// Add labels the issue, for people browsing, and writes the claim.
 func (s Store) Add(c claim.Claim) (claim.Claim, error) {
 	issue := repo + "/issues/" + strconv.Itoa(c.Issue)
 	state, err := s.Run(issue, "--jq", ".state")

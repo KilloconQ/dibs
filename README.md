@@ -23,11 +23,19 @@ already claimed by someone else
 
 ## Install
 
-Needs Go, git and an authenticated [`gh`](https://cli.github.com).
+macOS and Linux:
 
 ```sh
-go install github.com/KilloconQ/dibs/cmd/dibs@latest
+curl -fsSL https://raw.githubusercontent.com/KilloconQ/dibs/main/install.sh | sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/KilloconQ/dibs/main/install.ps1 | iex
+```
+
+Needs git and an authenticated [`gh`](https://cli.github.com).
 
 ## Commands
 
@@ -41,71 +49,14 @@ go install github.com/KilloconQ/dibs/cmd/dibs@latest
 
 Add `--json` for machine-readable output. Exit codes: `0` ok, `1` refused, `2` error.
 
-Each worktree counts as one agent. Set `DIBS_AGENT` when several agents share one.
+dibs works with any agent, or none: it is a command line tool.
 
-## Claude Code
+## Documentation
 
-Add to your project's `.claude/settings.json` and commit it:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "dibs hook || exit 2" }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "dibs hook || exit 2" }]
-      }
-    ]
-  }
-}
-```
-
-Edits to unclaimed files are blocked. Shell writes cannot be prevented, only reported
-back to the agent. If a claim cannot be verified, the hook blocks.
-
-Then tell the agent how to use it, in `CLAUDE.md` (or `AGENTS.md` for other tools):
-
-```md
-Before editing, run `dibs claim <issue> <paths>`. If it is refused, do not edit
-those paths: pick other work or tell the user. Run `dibs renew <issue>` on long
-tasks and `dibs release <issue>` when done.
-```
-
-## Pre-push hook
-
-```sh
-hook="$(git rev-parse --git-path hooks)/pre-push"
-[ -e "$hook" ] || { printf '#!/bin/sh\nexec dibs check\n' > "$hook" && chmod +x "$hook"; }
-```
-
-## How it works
-
-A claim is a comment on an issue labeled `dibs`. Only comments from repository
-owners, members and collaborators count. When two claims race, both re-read after
-writing and the older one wins.
-
-```text
-cmd/dibs         wiring
-internal/claim   overlap and expiry rules, no I/O
-internal/app     use cases and the Store interface
-internal/github  Store on top of gh
-internal/git     local worktree state
-internal/cli     commands, output and the Claude Code hook
-```
-
-## Limits
-
-- It coordinates cooperating people; it is not access control.
-- Race resolution relies on re-reading, not on a real lock.
-- Paths are case-sensitive and globs are not supported.
-- `check` looks at the current worktree, not at the exact refs being pushed.
-- It depends on GitHub being available.
+- [Installing and updating](docs/installation.md)
+- [Commands](docs/commands.md)
+- [Using it with agents](docs/agents.md)
+- [How it works, and its limits](docs/how-it-works.md)
 
 ## License
 

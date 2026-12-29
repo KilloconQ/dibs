@@ -27,7 +27,8 @@ func TestHook(t *testing.T) {
 	}
 	for _, tc := range cases {
 		c := CLI{
-			In: strings.NewReader(tc.in), Err: io.Discard, Service: down,
+			Applies: func() bool { return true },
+			In:      strings.NewReader(tc.in), Err: io.Discard, Service: down,
 			Uncommitted: func() ([]string, error) { return []string{"a.go"}, nil },
 			Locate:      func(string) (string, bool, error) { return "a.go", tc.guarded, nil },
 		}

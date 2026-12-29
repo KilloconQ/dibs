@@ -15,14 +15,19 @@ import (
 	"github.com/KilloconQ/dibs/internal/claim"
 )
 
-const usage = `usage: dibs <command> [--json]
+const usage = `usage: dibs <command>
+
+--json works with claim, status, renew, release, check and allows.
 
   claim <issue> <path>...  reserve paths (relative to the repository root)
   status                   list active claims
   renew <issue>            extend your claim
   release <issue>          drop your claim
   check                    fail if you changed files outside your claims
-  hook                     Claude Code hook (reads stdin)`
+  allows <file>...         exit 0 if you may edit the files, for any agent or editor
+  hook                     Claude Code hook (reads stdin)
+  update                   install the latest release
+  version                  print the version`
 
 // Exit codes.
 const (
@@ -36,6 +41,8 @@ type CLI struct {
 	// Service and Changed are lazy so that usage errors need no network.
 	Service func() (app.Service, error)
 	Changed func() ([]string, error)
+	// Applies reports whether the hook guards the working directory.
+	Applies func() bool
 	// Locate tells the hook whether claims govern a file, and its path.
 	Locate func(file string) (rel string, guarded bool, err error)
 	// Uncommitted lists the worktree changes the hook verifies after Bash.
@@ -100,6 +107,23 @@ func (c CLI) execute(args []string) (result, int) {
 			return fail(fmt.Errorf("invalid issue number %q", rest[0]))
 		}
 		issue = n
+	case "allows":
+		if len(rest) == 0 {
+			return fail(badUsage)
+		}
+		if !c.Applies() {
+			return result{OK: true}, OK
+		}
+		for _, file := range rest {
+			refusal, err := c.verify(file)
+			if err != nil {
+				return fail(err)
+			}
+			if refusal != "" {
+				return result{Error: refusal}, Refused
+			}
+		}
+		return result{OK: true}, OK
 	case "status", "check":
 		if len(rest) != 0 {
 			return fail(badUsage)
