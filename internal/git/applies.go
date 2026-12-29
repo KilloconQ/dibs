@@ -7,14 +7,34 @@ import (
 	"strings"
 )
 
+// Local reports whether `git config dibs.mode` is local.
+func Local() bool {
+	mode, err := run("config", "--get", "dibs.mode")
+	return err == nil && strings.TrimSpace(mode) == "local"
+}
+
+// CommonDir is the git directory shared by every worktree of the clone.
+func CommonDir() (string, error) {
+	out, err := run("rev-parse", "--path-format=absolute", "--git-common-dir")
+	return strings.TrimSpace(out), err
+}
+
 // Applies reports whether the hook should guard the working directory: a
-// worktree with a GitHub origin that has not set `git config dibs.off true`.
+// worktree with a GitHub origin, or any worktree in local mode, that has not set
+// `git config dibs.off true`.
 // It answers true when git fails for any other reason, so the hook fails closed.
 func Applies() bool {
 	cmd := exec.Command("git", "rev-parse", "--is-inside-work-tree")
 	cmd.Env = append(os.Environ(), "LC_ALL=C") // the message below is translated
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return !strings.Contains(string(out), "not a git repository")
+	}
+	off, err := run("config", "--type=bool", "--get", "dibs.off")
+	if err == nil && strings.TrimSpace(off) == "true" {
+		return false
+	}
+	if Local() {
+		return true
 	}
 	remotes, err := run("remote")
 	if err != nil {
@@ -27,11 +47,7 @@ func Applies() bool {
 	if err != nil {
 		return true
 	}
-	if !isGitHub(strings.TrimSpace(origin)) {
-		return false
-	}
-	off, err := run("config", "--type=bool", "--get", "dibs.off")
-	return err != nil || strings.TrimSpace(off) != "true"
+	return isGitHub(strings.TrimSpace(origin))
 }
 
 // isGitHub matches github.com and host names without a dot, which are SSH

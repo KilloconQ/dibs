@@ -2,8 +2,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/KilloconQ/dibs/internal/cli"
 	"github.com/KilloconQ/dibs/internal/git"
 	"github.com/KilloconQ/dibs/internal/github"
+	"github.com/KilloconQ/dibs/internal/local"
 )
 
 func main() {
@@ -65,14 +68,30 @@ func service() (app.Service, error) {
 		if err != nil {
 			return app.Service{}, err
 		}
-		agent = host + ":" + filepath.Base(root)
+		// The hash tells apart worktrees whose folders share a name.
+		sum := sha256.Sum256([]byte(root))
+		agent = fmt.Sprintf("%s:%s-%x", host, filepath.Base(root), sum[:3])
+	}
+	svc := app.Service{Me: claim.Holder{Agent: agent}, Now: time.Now}
+	if git.Local() {
+		dir, err := git.CommonDir()
+		if err != nil {
+			return app.Service{}, err
+		}
+		account, err := user.Current()
+		if err != nil {
+			return app.Service{}, err
+		}
+		svc.Store, svc.Me.User, svc.Lenient = local.Store{Dir: filepath.Join(dir, "dibs")}, account.Username, true
+		return svc, nil
 	}
 	store := github.New()
-	user, err := store.Login()
+	login, err := store.Login()
 	if err != nil {
 		return app.Service{}, err
 	}
-	return app.Service{Store: store, Me: claim.Holder{User: user, Agent: agent}, Now: time.Now}, nil
+	svc.Store, svc.Me.User = store, login
+	return svc, nil
 }
 
 // checksForUpdates excludes what guards edits and pushes: hook, allows and check.

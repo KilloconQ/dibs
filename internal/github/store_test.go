@@ -14,7 +14,7 @@ func TestBodyRoundTripAndTrust(t *testing.T) {
 	c := comment{ID: 7, Body: text, Association: "COLLABORATOR"}
 	c.User.Login = "ana"
 	got, ok := parse(c, 3)
-	if !ok || got.ID != 7 || got.Issue != 3 || got.Holder.User != "ana" || got.Paths[0] != "a-->b" {
+	if !ok || got.ID != 7 || got.Task != "3" || got.Holder.User != "ana" || got.Paths[0] != "a-->b" {
 		t.Fatalf("got %+v, %v", got, ok)
 	}
 	c.Association = "NONE"

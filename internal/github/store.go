@@ -121,7 +121,7 @@ func parse(c comment, issue int) (claim.Claim, bool) {
 	if !ok || json.Unmarshal([]byte(data), &cl) != nil {
 		return cl, false
 	}
-	cl.ID, cl.Issue, cl.Holder.User = c.ID, issue, c.User.Login
+	cl.ID, cl.Task, cl.Holder.User = c.ID, strconv.Itoa(issue), c.User.Login
 	return cl, true
 }
 
@@ -137,13 +137,17 @@ func body(c claim.Claim) (string, error) {
 
 // Add labels the issue, for people browsing, and writes the claim.
 func (s Store) Add(c claim.Claim) (claim.Claim, error) {
-	issue := repo + "/issues/" + strconv.Itoa(c.Issue)
+	number, err := strconv.Atoi(strings.TrimPrefix(c.Task, "#"))
+	if err != nil || number <= 0 {
+		return c, fmt.Errorf("in GitHub mode the task is an issue number, not %q", c.Task)
+	}
+	issue := repo + "/issues/" + strconv.Itoa(number)
 	state, err := s.Run(issue, "--jq", ".state")
 	if err != nil {
 		return c, err
 	}
 	if strings.TrimSpace(string(state)) != "open" {
-		return c, fmt.Errorf("issue #%d is not open", c.Issue)
+		return c, fmt.Errorf("issue #%d is not open", number)
 	}
 	if _, err := s.Run("-X", "POST", issue+"/labels", "-f", "labels[]="+label); err != nil {
 		return c, err

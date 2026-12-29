@@ -4,6 +4,7 @@ package claim
 import (
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,11 +20,12 @@ type Holder struct {
 
 func (h Holder) String() string { return h.User + "/" + h.Agent }
 
-// Claim is a reservation of paths for the work on an issue.
+// Claim is a reservation of paths for a task. In GitHub mode the task is an
+// issue number.
 // IDs grow with creation order, so the lowest ID wins a race.
 type Claim struct {
 	ID      int64     `json:"id"`
-	Issue   int       `json:"issue"`
+	Task    string    `json:"task"`
 	Holder  Holder    `json:"holder"`
 	Paths   []string  `json:"paths"`
 	Expires time.Time `json:"expires"`
@@ -33,11 +35,11 @@ type Claim struct {
 func (c Claim) Active(now time.Time) bool { return now.Before(c.Expires) }
 
 // Blocks reports whether c prevents h from claiming paths on issue.
-func (c Claim) Blocks(h Holder, issue int, paths []string, now time.Time) bool {
+func (c Claim) Blocks(h Holder, task string, paths []string, now time.Time) bool {
 	if c.Holder == h || !c.Active(now) {
 		return false
 	}
-	if c.Issue == issue {
+	if c.Task == task {
 		return true
 	}
 	for _, p := range paths {
@@ -65,6 +67,18 @@ func Covers(paths []string, file string) bool {
 
 func within(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// CleanTask gives one spelling to a task, so that "#012", "+12" and "12" are
+// the same issue.
+func CleanTask(raw string) (string, error) {
+	task := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	if n, err := strconv.Atoi(task); err == nil && n > 0 {
+		return strconv.Itoa(n), nil
+	} else if task == "" || err == nil {
+		return "", fmt.Errorf("invalid task %q", raw)
+	}
+	return task, nil
 }
 
 // CleanPaths normalizes repository-relative paths and rejects anything else.

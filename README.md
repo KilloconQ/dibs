@@ -51,6 +51,8 @@ Add `--json` for machine-readable output. Exit codes: `0` ok, `1` refused, `2` e
 
 dibs works with any agent, or none: it is a command line tool.
 
+Working alone on one machine? Use [local mode](docs/commands.md#local-mode): no issues, no network.
+
 ## Documentation
 
 - [Installing and updating](docs/installation.md)

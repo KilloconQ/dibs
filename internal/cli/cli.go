@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +18,10 @@ const usage = `usage: dibs <command>
 
 --json works with claim, status, renew, release, check and allows.
 
-  claim <issue> <path>...  reserve paths (relative to the repository root)
+  claim <task> <path>...  reserve paths (relative to the repository root)
   status                   list active claims
-  renew <issue>            extend your claim
-  release <issue>          drop your claim
+  renew <task>            extend your claim
+  release <task>          drop your claim
   check                    fail if you changed files outside your claims
   allows <file>...         exit 0 if you may edit the files, for any agent or editor
   hook                     Claude Code hook (reads stdin)
@@ -96,17 +95,13 @@ func (c CLI) execute(args []string) (result, int) {
 		return fail(badUsage)
 	}
 	cmd, rest := args[0], args[1:]
-	var issue int
+	var task string
 	switch cmd {
 	case "claim", "renew", "release":
 		if len(rest) == 0 || (cmd != "claim" && len(rest) != 1) || (cmd == "claim" && len(rest) < 2) {
 			return fail(badUsage)
 		}
-		n, err := strconv.Atoi(strings.TrimPrefix(rest[0], "#"))
-		if err != nil || n <= 0 {
-			return fail(fmt.Errorf("invalid issue number %q", rest[0]))
-		}
-		issue = n
+		task = strings.TrimPrefix(rest[0], "#")
 	case "allows":
 		if len(rest) == 0 {
 			return fail(badUsage)
@@ -140,16 +135,16 @@ func (c CLI) execute(args []string) (result, int) {
 	case "claim", "renew":
 		var got claim.Claim
 		if cmd == "claim" {
-			got, err = svc.Claim(issue, rest[1:])
+			got, err = svc.Claim(task, rest[1:])
 		} else {
-			got, err = svc.Renew(issue)
+			got, err = svc.Renew(task)
 		}
 		if err != nil {
 			return fail(err)
 		}
 		return result{OK: true, Claims: []claim.Claim{got}}, OK
 	case "release":
-		if err := svc.Release(issue); err != nil {
+		if err := svc.Release(task); err != nil {
 			return fail(err)
 		}
 	case "status":
@@ -179,7 +174,7 @@ func (c CLI) print(r result) {
 		fmt.Fprintln(c.Out, r.Error)
 	}
 	for _, cl := range slices.Concat(r.Claims, r.Conflicts) {
-		fmt.Fprintf(c.Out, "#%d  %s  until %s  %s\n", cl.Issue, cl.Holder,
+		fmt.Fprintf(c.Out, "%s  %s  until %s  %s\n", cl.Task, cl.Holder,
 			cl.Expires.Local().Format(time.Kitchen), strings.Join(cl.Paths, " "))
 	}
 	for _, f := range r.Outside {

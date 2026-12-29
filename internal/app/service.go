@@ -25,18 +25,24 @@ type ConflictError struct{ Claims []claim.Claim }
 func (e *ConflictError) Error() string { return "already claimed by someone else" }
 
 // ErrNoClaim means the holder has no usable claim on the issue.
-var ErrNoClaim = errors.New("you have no claim on that issue")
+var ErrNoClaim = errors.New("you have no claim on that task")
 
 // Service runs the use cases for one holder.
 type Service struct {
 	Store Store
 	Me    claim.Holder
 	Now   func() time.Time
+	// Lenient requires claims only while another holder has an active one.
+	Lenient bool
 }
 
-// Claim reserves paths for an issue, replacing the holder's previous claim on it.
-func (s Service) Claim(issue int, raw []string) (claim.Claim, error) {
+// Claim reserves paths for a task, replacing the holder's previous claim on it.
+func (s Service) Claim(task string, raw []string) (claim.Claim, error) {
 	var none claim.Claim
+	task, err := claim.CleanTask(task)
+	if err != nil {
+		return none, err
+	}
 	paths, err := claim.CleanPaths(raw)
 	if err != nil {
 		return none, err
@@ -45,11 +51,11 @@ func (s Service) Claim(issue int, raw []string) (claim.Claim, error) {
 	if err != nil {
 		return none, err
 	}
-	if b := s.blockers(all, issue, paths); len(b) > 0 {
+	if b := s.blockers(all, task, paths); len(b) > 0 {
 		return none, &ConflictError{b}
 	}
 
-	mine, err := s.Store.Add(claim.Claim{Issue: issue, Holder: s.Me, Paths: paths, Expires: s.Now().Add(claim.TTL).UTC()})
+	mine, err := s.Store.Add(claim.Claim{Task: task, Holder: s.Me, Paths: paths, Expires: s.Now().Add(claim.TTL).UTC()})
 	if err != nil {
 		return none, err
 	}
@@ -61,7 +67,7 @@ func (s Service) Claim(issue int, raw []string) (claim.Claim, error) {
 		return none, errors.Join(err, s.Store.Remove(mine))
 	}
 	var older []claim.Claim
-	for _, c := range s.blockers(all, issue, paths) {
+	for _, c := range s.blockers(all, task, paths) {
 		if c.ID < mine.ID {
 			older = append(older, c)
 		}
@@ -74,7 +80,7 @@ func (s Service) Claim(issue int, raw []string) (claim.Claim, error) {
 	}
 
 	for _, c := range all {
-		if c.Holder == s.Me && c.Issue == issue && c.ID != mine.ID {
+		if c.Holder == s.Me && c.Task == task && c.ID != mine.ID {
 			if err := s.Store.Remove(c); err != nil {
 				return none, fmt.Errorf("claimed, but could not remove the previous claim: %w", err)
 			}
@@ -83,10 +89,10 @@ func (s Service) Claim(issue int, raw []string) (claim.Claim, error) {
 	return mine, nil
 }
 
-func (s Service) blockers(all []claim.Claim, issue int, paths []string) []claim.Claim {
+func (s Service) blockers(all []claim.Claim, task string, paths []string) []claim.Claim {
 	var out []claim.Claim
 	for _, c := range all {
-		if c.Blocks(s.Me, issue, paths, s.Now()) {
+		if c.Blocks(s.Me, task, paths, s.Now()) {
 			out = append(out, c)
 		}
 	}
@@ -110,13 +116,17 @@ func (s Service) Status() ([]claim.Claim, error) {
 
 // Renew extends an active claim. An expired one must be claimed again,
 // because someone else may have taken its paths in the meantime.
-func (s Service) Renew(issue int) (claim.Claim, error) {
+func (s Service) Renew(task string) (claim.Claim, error) {
+	task, err := claim.CleanTask(task)
+	if err != nil {
+		return claim.Claim{}, err
+	}
 	active, err := s.Status()
 	if err != nil {
 		return claim.Claim{}, err
 	}
 	for _, c := range active {
-		if c.Holder == s.Me && c.Issue == issue {
+		if c.Holder == s.Me && c.Task == task {
 			c.Expires = s.Now().Add(claim.TTL).UTC()
 			return c, s.Store.Update(c)
 		}
@@ -124,15 +134,19 @@ func (s Service) Renew(issue int) (claim.Claim, error) {
 	return claim.Claim{}, ErrNoClaim
 }
 
-// Release removes the holder's claim on an issue.
-func (s Service) Release(issue int) error {
+// Release removes the holder's claim on a task.
+func (s Service) Release(task string) error {
+	task, err := claim.CleanTask(task)
+	if err != nil {
+		return err
+	}
 	all, err := s.Store.List()
 	if err != nil {
 		return err
 	}
 	found := false
 	for _, c := range all {
-		if c.Holder == s.Me && c.Issue == issue {
+		if c.Holder == s.Me && c.Task == task {
 			if err := s.Store.Remove(c); err != nil {
 				return err
 			}
@@ -152,12 +166,18 @@ func (s Service) Check(changed []string) ([]string, error) {
 		return nil, err
 	}
 	var paths []string
+	others := false
 	for _, c := range active {
 		if c.Holder == s.Me {
 			paths = append(paths, c.Paths...)
+		} else {
+			others = true
 		}
 	}
 	outside := []string{}
+	if s.Lenient && !others {
+		return outside, nil
+	}
 	for _, f := range changed {
 		if !claim.Covers(paths, f) {
 			outside = append(outside, f)
